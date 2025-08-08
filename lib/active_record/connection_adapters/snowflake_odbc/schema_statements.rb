@@ -23,8 +23,17 @@ module ActiveRecord
         # Returns an array of table names, for database tables visible on the
         # current connection.
         def tables(_name = nil)
-          stmt   = @raw_connection.tables
-          result = stmt.fetch_all || []
+          query = if !_name
+            <<~SQL
+              SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.tables
+            SQL
+          else
+            <<~SQL
+              SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.tables WHERE TABLE_NAME = #{quote_table_name(_name)}
+            SQL
+          end
+          stmt   = @raw_connection.prepare(query)
+          result = stmt.execute.fetch_all || []
           stmt&.drop
           result = ::SnowflakeOdbcAdapter::Snowflake.table_filter(result, @raw_connection)
           result.each_with_object([]) do |row, table_names|
@@ -35,8 +44,17 @@ module ActiveRecord
         # Returns an array of view names, for database views visible on the
         # current connection.
         def views(_name = nil)
-          stmt   = @raw_connection.tables
-          result = stmt.fetch_all || []
+          query = if !_name
+            <<~SQL
+              SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.tables
+            SQL
+          else
+            <<~SQL
+              SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.tables WHERE TABLE_NAME = #{quote_table_name(_name)}
+            SQL
+          end
+          stmt   = @raw_connection.prepare(query)
+          result = stmt.execute.fetch_all || []
           stmt&.drop
           result = ::SnowflakeOdbcAdapter::Snowflake.view_filter(result, @raw_connection)
           result.each_with_object([]) do |row, table_names|

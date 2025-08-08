@@ -19,7 +19,7 @@ module SnowflakeOdbcAdapter
       # Remove outside database tables
       def table_filter(tables, connection)
         database = connection.get_info(ODBC::SQL_DATABASE_NAME)
-        tables.select { |table| table[0] == database && table[3] =~ /^TABLE$/i }
+        tables.select { |table| table[0] == database && table[3] =~ /TABLE$/i }
       end
 
       # Remove outside database views
