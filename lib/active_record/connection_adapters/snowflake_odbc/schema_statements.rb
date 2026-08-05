@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# DATA_TYPE_CODES references ODBC constants at load time
+require "odbc"
+
 module ActiveRecord
   module ConnectionAdapters # :nodoc:
     module SnowflakeOdbc
