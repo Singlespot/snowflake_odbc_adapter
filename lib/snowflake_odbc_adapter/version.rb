@@ -1,5 +1,5 @@
 # frozen_string_literal: true
 
 module SnowflakeOdbcAdapter
-  VERSION = "7.2.0.2"
+  VERSION = "7.2.0.3"
 end

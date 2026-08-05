@@ -67,16 +67,32 @@ module ActiveRecord
         #   table_exists?(:developers)
         #
         def table_exists?(table_name)
-          stmt = @raw_connection.tables(native_case(table_name.to_s))
-          result = stmt.fetch_all || []
-          stmt.drop
+          query = <<~SQL
+            SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_NAME = #{quote_string_literal(native_case(table_name.to_s))}
+          SQL
+          stmt   = @raw_connection.prepare(query)
+          result = stmt.execute.fetch_all || []
+          stmt&.drop
           result.size.positive?
         end
 
+        # ruby-odbc's fetch raises "negative string size (or size too big)"
+        # when the driver returns a non-empty REMARKS field (column comments),
+        # so build the SQLColumns row layout from information_schema instead
+        # of the ODBC catalog API.
         def column_definitions(table_name)
-          stmt = @raw_connection.columns(native_case(table_name.to_s))
-          result = stmt.fetch_all || []
-          stmt.drop
+          query = <<~SQL
+            SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE,
+                   CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE,
+                   IS_NULLABLE, COLUMN_DEFAULT
+            FROM information_schema.columns
+            WHERE TABLE_NAME = #{quote_string_literal(native_case(table_name.to_s))}
+            ORDER BY ORDINAL_POSITION
+          SQL
+          stmt   = @raw_connection.prepare(query)
+          result = stmt.execute.fetch_all || []
+          stmt&.drop
+          result = result.map { |row| sql_columns_row(row) }
           # Column can return some technical columns
           ::SnowflakeOdbcAdapter::Snowflake.column_filters(result)
         end
@@ -114,6 +130,55 @@ module ActiveRecord
         end
 
         private
+
+        # ODBC SQLColumns DATA_TYPE codes per information_schema.columns DATA_TYPE
+        DATA_TYPE_CODES = {
+          "NUMBER"        => ODBC::SQL_DECIMAL,
+          "FLOAT"         => ODBC::SQL_DOUBLE,
+          "TEXT"          => ODBC::SQL_VARCHAR,
+          "BINARY"        => ODBC::SQL_BINARY,
+          "BOOLEAN"       => ODBC::SQL_BIT,
+          "DATE"          => ODBC::SQL_TYPE_DATE,
+          "TIME"          => ODBC::SQL_TYPE_TIME,
+          "TIMESTAMP_NTZ" => ODBC::SQL_TIMESTAMP,
+          "TIMESTAMP_LTZ" => ODBC::SQL_TIMESTAMP,
+          "TIMESTAMP_TZ"  => ODBC::SQL_TIMESTAMP
+        }.freeze
+
+        # information_schema DATA_TYPE values whose SQLColumns TYPE_NAME
+        # differs (sql_type_metadata matches on the driver's names)
+        TYPE_NAMES = { "OBJECT" => "STRUCT" }.freeze
+
+        # Rebuild a row in the ODBC SQLColumns positional layout from an
+        # information_schema.columns row, so new_column_from_field and
+        # sql_type_metadata keep reading fields by index.
+        def sql_columns_row(row)
+          catalog, schema, table, column, data_type, char_len, num_prec, num_scale, is_nullable, default = row
+          [
+            catalog,                                             # 0  TABLE_CAT
+            schema,                                              # 1  TABLE_SCHEM
+            table,                                               # 2  TABLE_NAME
+            column,                                              # 3  COLUMN_NAME
+            DATA_TYPE_CODES.fetch(data_type, ODBC::SQL_VARCHAR), # 4  DATA_TYPE
+            TYPE_NAMES.fetch(data_type, data_type),              # 5  TYPE_NAME
+            (char_len || num_prec)&.to_i,                        # 6  COLUMN_SIZE
+            nil,                                                 # 7  BUFFER_LENGTH
+            num_scale&.to_i,                                     # 8  DECIMAL_DIGITS
+            nil,                                                 # 9  NUM_PREC_RADIX
+            is_nullable == "YES" ? SQL_NULLABLE : SQL_NO_NULLS,  # 10 NULLABLE
+            nil,                                                 # 11 REMARKS
+            default.to_s,                                        # 12 COLUMN_DEF
+            nil,                                                 # 13 SQL_DATA_TYPE
+            nil,                                                 # 14 SQL_DATETIME_SUB
+            nil,                                                 # 15 CHAR_OCTET_LENGTH
+            nil,                                                 # 16 ORDINAL_POSITION
+            is_nullable                                          # 17 IS_NULLABLE
+          ]
+        end
+
+        def quote_string_literal(value)
+          "'#{value.gsub("'", "''")}'"
+        end
 
         def sql_type_metadata(col)
           col_scale       = col[8]  # SQLColumns: DECIMAL_DIGITS
